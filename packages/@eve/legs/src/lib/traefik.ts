@@ -143,21 +143,6 @@ const TRUSTED_PROXY_IPS = [
   '127.0.0.1/32',
 ];
 
-// How long one request may take to ARRIVE, body included. Traefik v3 defaults
-// `respondingTimeouts.readTimeout` to 60 s (pkg/config/static/static_config.go
-// DefaultReadTimeout), which cut every presigned upload to the pod's
-// /synap-storage route at 60 s with a 499: about 65 MB at 1.2 MB/s, so the
-// pod's 500 MB video cap (synap-backend `maxUploadBytesForMimeType`) was never
-// reachable (finding d620c782; measured on CT101 5 Dec 2026: a request still
-// arriving was closed at 60.0 s). 30 min carries 500 MB at 2.2 Mbit/s and up.
-// Bounded on purpose: a request that never finishes arriving is still cut.
-// Responses are not limited by this (writeTimeout stays 0, idleTimeout 180 s).
-export const ENTRYPOINT_READ_TIMEOUT = '30m';
-
-const ENTRYPOINT_TIMEOUTS = `    transport:
-      respondingTimeouts:
-        readTimeout: ${ENTRYPOINT_READ_TIMEOUT}`;
-
 function buildStaticConfig(ssl: boolean, email?: string): string {
   const acmeSection = ssl && email
     ? `
@@ -174,10 +159,8 @@ certificatesResolvers:
 entryPoints:
   web:
     address: ":80"
-${ENTRYPOINT_TIMEOUTS}
   websecure:
     address: ":443"
-${ENTRYPOINT_TIMEOUTS}
 
 providers:
   file:
@@ -202,7 +185,6 @@ function buildProxyModeStaticConfig(): string {
 entryPoints:
   web:
     address: ":80"
-${ENTRYPOINT_TIMEOUTS}
     forwardedHeaders:
       trustedIPs:
 ${trustedIps}
