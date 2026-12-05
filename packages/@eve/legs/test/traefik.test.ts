@@ -374,3 +374,50 @@ describe('TraefikService.configureSubdomains: keepPublicHosts routes only the ho
     await expect(run('unreadable', ['synap', 'openclaw'])).rejects.toThrow('EACCES');
   });
 });
+
+describe('Traefik static config: an upload may take longer than 60 s to arrive', () => {
+  // Traefik v3's default readTimeout is 60 s for the WHOLE request, body
+  // included: a presigned upload to /synap-storage was cut there with a 499
+  // (finding d620c782). Every entrypoint Eve writes must say its own bound.
+  async function staticFor(mode: { ssl: boolean; behindProxy: boolean }) {
+    vi.resetModules();
+    const written: Record<string, string> = {};
+    vi.mocked(execSync).mockImplementation((() => '') as never);
+    const fs = await import('fs');
+    vi.mocked(fs.existsSync).mockImplementation((() => false) as never);
+    vi.mocked(fs.readFileSync).mockImplementation((() => '') as never);
+    vi.mocked(fs.writeFileSync).mockImplementation(((p: string, c: string) => {
+      written[String(p)] = String(c);
+    }) as never);
+    const { TraefikService } = await import('../src/lib/traefik');
+    await new TraefikService('/tmp/eve-test-traefik').configureSubdomains(
+      'example.com', mode.ssl, 'ops@example.com', ['synap'], mode.behindProxy,
+    );
+    const text = Object.entries(written).find(([k]) => k.endsWith('traefik.yml'))?.[1];
+    expect(text, 'traefik.yml written').toBeTruthy();
+    return yaml.load(text!) as {
+      entryPoints: Record<string, { transport?: { respondingTimeouts?: { readTimeout?: string } } }>;
+    };
+  }
+
+  const minutes = (d: string | undefined) => {
+    const m = /^(\d+)m$/.exec(d ?? '');
+    return m ? Number(m[1]) : NaN;
+  };
+
+  it.each([
+    ['behind-proxy', { ssl: false, behindProxy: true }, ['web']],
+    ['ssl', { ssl: true, behindProxy: false }, ['web', 'websecure']],
+    ['plain', { ssl: false, behindProxy: false }, ['web', 'websecure']],
+  ] as const)('every entrypoint reads for 30 min, bounded (%s)', async (_n, mode, names) => {
+    const cfg = await staticFor(mode);
+    expect(Object.keys(cfg.entryPoints).sort()).toEqual([...names].sort());
+    for (const name of names) {
+      const t = cfg.entryPoints[name]?.transport?.respondingTimeouts?.readTimeout;
+      // 500 MB (the pod's largest per-type cap) at 2.2 Mbit/s needs ~30 min
+      expect(minutes(t), `${name} readTimeout`).toBeGreaterThanOrEqual(30);
+      // never unbounded ("0" disables the timeout in Traefik)
+      expect(minutes(t), `${name} readTimeout`).toBeLessThanOrEqual(60);
+    }
+  });
+});
