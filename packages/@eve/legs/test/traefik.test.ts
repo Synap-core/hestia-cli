@@ -421,3 +421,37 @@ describe('Traefik static config: an upload may take longer than 60 s to arrive',
     }
   });
 });
+
+describe('Traefik static config: the access log names the client, never its credentials', () => {
+  // With `accessLog: {}` Traefik drops every header: each pod line read "-"
+  // for the User-Agent (finding 2739bf9f).
+  it.each([
+    ['behind-proxy', { ssl: false, behindProxy: true }],
+    ['ssl', { ssl: true, behindProxy: false }],
+    ['plain', { ssl: false, behindProxy: false }],
+  ] as const)('keeps the User-Agent and drops the rest (%s)', async (_n, mode) => {
+    vi.resetModules();
+    const written: Record<string, string> = {};
+    vi.mocked(execSync).mockImplementation((() => '') as never);
+    const fs = await import('fs');
+    vi.mocked(fs.existsSync).mockImplementation((() => false) as never);
+    vi.mocked(fs.readFileSync).mockImplementation((() => '') as never);
+    vi.mocked(fs.writeFileSync).mockImplementation(((p: string, c: string) => {
+      written[String(p)] = String(c);
+    }) as never);
+    const { TraefikService } = await import('../src/lib/traefik');
+    await new TraefikService('/tmp/eve-test-traefik').configureSubdomains(
+      'example.com', mode.ssl, 'ops@example.com', ['synap'], mode.behindProxy,
+    );
+    const text = Object.entries(written).find(([k]) => k.endsWith('traefik.yml'))?.[1];
+    expect(text, 'traefik.yml written').toBeTruthy();
+    const cfg = yaml.load(text!) as {
+      accessLog?: { fields?: { headers?: { defaultMode?: string; names?: Record<string, string> } } };
+    };
+    const headers = cfg.accessLog?.fields?.headers;
+    expect(headers?.defaultMode).toBe('drop');
+    expect(headers?.names).toEqual({ 'User-Agent': 'keep' });
+    for (const secret of ['Authorization', 'Cookie', 'Proxy-Authorization'])
+      expect(headers?.names?.[secret], secret).toBeUndefined();
+  });
+});
