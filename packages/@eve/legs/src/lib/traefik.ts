@@ -158,6 +158,23 @@ const ENTRYPOINT_TIMEOUTS = `    transport:
       respondingTimeouts:
         readTimeout: ${ENTRYPOINT_READ_TIMEOUT}`;
 
+// The access log keeps the User-Agent. Traefik drops every request header by
+// default, so on the Eve edge each of 633,422 pod lines (105.8 h, CT101) read
+// "-" for the client (finding 2739bf9f). The common-log line has ONE header
+// column, the User-Agent; the pod's own access line names the calling key and
+// `X-Synap-Client` (synap-backend apps/api/src/middleware/access-log.ts).
+// Authorization and Cookie stay dropped (`defaultMode: drop`). JSON format
+// would show more headers but grows the log several times on hosts that have
+// run short of disk: not taken.
+export const ACCESS_LOG_KEPT_HEADERS = ['User-Agent'] as const;
+
+const ACCESS_LOG = `accessLog:
+  fields:
+    headers:
+      defaultMode: drop
+      names:
+${ACCESS_LOG_KEPT_HEADERS.map((h) => `        ${h}: keep`).join('\n')}`;
+
 function buildStaticConfig(ssl: boolean, email?: string): string {
   const acmeSection = ssl && email
     ? `
@@ -191,7 +208,7 @@ api:
 log:
   level: INFO
 
-accessLog: {}
+${ACCESS_LOG}
 `.trimStart();
 }
 
@@ -219,7 +236,7 @@ api:
 log:
   level: INFO
 
-accessLog: {}
+${ACCESS_LOG}
 `.trimStart();
 }
 
