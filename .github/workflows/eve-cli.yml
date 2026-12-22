@@ -20,8 +20,10 @@ jobs:
           cache: 'pnpm'
           cache-dependency-path: pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
-      - run: pnpm run typecheck
+      # Build first: a package's `main` is its dist, so typechecking `@eve/legs` before `@eve/dna` is built
+      # fails with TS2307 (red on main since Oct 2026).
       - run: pnpm -r run build
+      - run: pnpm run typecheck
       - run: pnpm run check:manifest
       - run: node packages/eve-cli/dist/index.js --help
       - run: pnpm -r run test
